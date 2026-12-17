@@ -8,6 +8,8 @@ import re
 from dotenv import load_dotenv
 import requests
 
+from demo_data import demo_backend_data
+
 load_dotenv()
 
 app = Flask(__name__)
@@ -15,6 +17,9 @@ app = Flask(__name__)
 # Konfiguracja Backend API
 BACKEND_API_URL = os.getenv("API_URL")
 BACKEND_API_KEY = os.getenv("API_KEY")
+
+# Tryb pokazowy: gdy API nie ma danych albo nie odpowiada, zwróć dane przykładowe
+DEMO_MODE = os.getenv("DEMO_MODE", "").lower() in ("1", "true", "tak", "yes", "on")
 
 # AWS dla dystansu
 AWS_LOCATION_API_KEY = os.getenv("AWS_LOCATION_API_KEY")
@@ -69,7 +74,15 @@ def calculate_route():
             'message': 'Użyj formatu: <KRAJ><CYFRY> np. PL20, DE49'
         }), 400
     
+    def demo_response(reason):
+        print(f"🎭 DEMO: {reason} -> dane przykładowe dla {normalized_start} -> {normalized_end}")
+        result = build_ui_result(demo_backend_data(normalized_start, normalized_end), data, start_location, end_location)
+        result['demo'] = True
+        return jsonify(result)
+
     if not BACKEND_API_URL or not BACKEND_API_KEY:
+        if DEMO_MODE:
+            return demo_response('brak konfiguracji API')
         return jsonify({
             'error': 'Brak konfiguracji Backend API',
             'message': 'Ustaw API_URL i API_KEY w .env'
@@ -98,61 +111,73 @@ def calculate_route():
             api_data = response.json()
             
             if api_data.get('success'):
-                # Przekształć do formatu UI
-                backend_data = api_data.get('data', {})
-                pricing = backend_data.get('pricing', {})
-                route_distance_data = backend_data.get('route_distance', {})
-                
-                # Użyj dystansu z API
-                actual_distance = route_distance_data.get('distance_km', 0)
-                
-                # Przygotuj odpowiedź
-                result = {
-                    'distance': actual_distance,
-                    'start_location': start_location,
-                    'end_location': end_location,
-                    'start_coords': data.get('start_coords'),
-                    'end_coords': data.get('end_coords'),
-                    'route': {
-                        'start': data.get('start_coords', [52.0, 19.0]),
-                        'end': data.get('end_coords', [50.0, 20.0]),
-                        'route': []
-                    },
-                    # Dane z API
-                    'exchange_rates': transform_to_ui_format(pricing, actual_distance, 30),
-                    'exchange_rates_by_days': {
-                        '7': transform_to_ui_format(pricing, actual_distance, 7),
-                        '30': transform_to_ui_format(pricing, actual_distance, 30),
-                        '90': transform_to_ui_format(pricing, actual_distance, 90)
-                    },
-                    'historical_rates': transform_historical(pricing),
-                    'historical_rates_by_days': {
-                        '7': transform_historical(pricing),
-                        '30': transform_historical(pricing),
-                        '90': transform_historical(pricing)
-                    },
-                    'historical_orders': get_all_historical_orders(backend_data),
-                    'tolls': {'estimated': 0, 'currency': 'EUR'},
-                    'suggested_carriers': [],
-                    '_api_response': backend_data  # Debug
-                }
-                
-                return jsonify(result)
+                return jsonify(build_ui_result(api_data.get('data', {}), data, start_location, end_location))
             else:
+                if DEMO_MODE:
+                    return demo_response('API bez danych')
                 return jsonify(api_data), 400
         else:
+            if DEMO_MODE:
+                return demo_response(f'API {response.status_code}')
             return jsonify({
                 'error': f'Backend API error: {response.status_code}',
                 'message': response.text
             }), response.status_code
             
     except requests.exceptions.Timeout:
+        if DEMO_MODE:
+            return demo_response('timeout API')
         return jsonify({'error': 'Backend API timeout'}), 504
     except requests.exceptions.ConnectionError:
+        if DEMO_MODE:
+            return demo_response('brak połączenia z API')
         return jsonify({'error': f'Nie można połączyć z {BACKEND_API_URL}'}), 503
     except Exception as e:
         print(f"❌ {e}")
         return jsonify({'error': str(e)}), 500
+
+
+def build_ui_result(backend_data, data, start_location, end_location):
+    """Złóż odpowiedź dla ekranu z danych Backend API (albo danych pokazowych)."""
+    # Przekształć do formatu UI
+    pricing = backend_data.get('pricing', {})
+    route_distance_data = backend_data.get('route_distance', {})
+
+    # Użyj dystansu z API
+    actual_distance = route_distance_data.get('distance_km', 0)
+
+    # Przygotuj odpowiedź
+    result = {
+        'distance': actual_distance,
+        'start_location': start_location,
+        'end_location': end_location,
+        'start_coords': data.get('start_coords'),
+        'end_coords': data.get('end_coords'),
+        'route': {
+            'start': data.get('start_coords', [52.0, 19.0]),
+            'end': data.get('end_coords', [50.0, 20.0]),
+            'route': []
+        },
+        # Dane z API
+        'exchange_rates': transform_to_ui_format(pricing, actual_distance, 30),
+        'exchange_rates_by_days': {
+            '7': transform_to_ui_format(pricing, actual_distance, 7),
+            '30': transform_to_ui_format(pricing, actual_distance, 30),
+            '90': transform_to_ui_format(pricing, actual_distance, 90)
+        },
+        'historical_rates': transform_historical(pricing),
+        'historical_rates_by_days': {
+            '7': transform_historical(pricing),
+            '30': transform_historical(pricing),
+            '90': transform_historical(pricing)
+        },
+        'historical_orders': get_all_historical_orders(backend_data),
+        'tolls': {'estimated': 0, 'currency': 'EUR'},
+        'suggested_carriers': [],
+        '_api_response': backend_data  # Debug
+    }
+
+    return result
 
 
 def get_all_historical_orders(backend_data):

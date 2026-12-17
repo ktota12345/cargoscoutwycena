@@ -94,6 +94,21 @@ function displayResults(data) {
     document.getElementById('infoStart').textContent = data.start_location || '';
     document.getElementById('infoEnd').textContent = data.end_location || '';
     document.getElementById('infoDistance').textContent = data.distance || '';
+
+    // Tryb pokazowy: dyskretne oznaczenie, że liczby są przykładowe
+    let demoNote = document.getElementById('demoNote');
+    if (data.demo) {
+        if (!demoNote) {
+            demoNote = document.createElement('div');
+            demoNote.id = 'demoNote';
+            demoNote.style.cssText = 'font-size:12px;color:#6b7280;text-align:right;margin:4px 0;';
+            demoNote.textContent = 'Dane przykładowe (tryb pokazowy)';
+            resultsSection.prepend(demoNote);
+        }
+        demoNote.style.display = 'block';
+    } else if (demoNote) {
+        demoNote.style.display = 'none';
+    }
     
     // Dane giełdowe
     const exchangeRates = data.exchange_rates || {};
